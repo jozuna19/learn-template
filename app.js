@@ -1,19 +1,18 @@
 // ════════════════════════════════════════════════════════════════
-//  Learn-template core app
+//  Learn-template core app — multi-course version
 //  ----------------------------------------------------------------
-//  Handles: sidebar nav, routing (hash-based), progress tracking,
-//  Firebase auth + cloud sync, copy buttons.
-//
-//  No course-specific code lives here. All content goes in
-//  curriculum.js. Branding lives in index.html.
+//  Handles: course selector home, sidebar grouped by course,
+//  hash routing (3 views: home / course / lesson), progress
+//  tracking with globally-unique lesson IDs, Firebase auth +
+//  cloud sync, copy buttons.
 // ════════════════════════════════════════════════════════════════
 
 // ── Progress state ──────────────────────────────────────────────────
-const STORAGE_KEY = 'lt_done';
+const STORAGE_KEY = 'lt_done_v2';
 let completed = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'));
-let currentLessonId = null;
+let currentHash = null;
 
-// Firebase state (populated by bootAuth if FIREBASE_ENABLED)
+// Firebase state
 let firebaseApp = null;
 let auth = null;
 let db = null;
@@ -28,56 +27,131 @@ function save() {
 async function syncToCloud() {
   if (!currentUser || !db) return;
   try {
-    cloudSyncing = true;
-    renderAuthUI();
+    cloudSyncing = true; renderAuthUI();
     await db.collection('users').doc(currentUser.uid).set({
       completed: [...completed],
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
-  } catch (e) {
-    console.warn('Cloud sync failed:', e.message);
-  } finally {
-    cloudSyncing = false;
-    renderAuthUI();
-  }
+  } catch (e) { console.warn('Cloud sync failed:', e.message); }
+  finally { cloudSyncing = false; renderAuthUI(); }
 }
 
-// ── Flat lesson index ──────────────────────────────────────────────
-const allLessons = curriculum.flatMap(m =>
-  m.lessons.map(l => ({ ...l, moduleId: m.id, moduleTitle: m.title }))
+// ── Indexed views of the curriculum ─────────────────────────────────
+const allLessons = courses.flatMap(c =>
+  c.modules.flatMap(m =>
+    m.lessons.map(l => ({
+      ...l,
+      courseId: c.id,
+      courseTitle: c.title,
+      courseCode: c.code,
+      courseIcon: c.icon,
+      courseColor: c.color,
+      moduleId: m.id,
+      moduleTitle: m.title
+    }))
+  )
 );
-function lessonIndex(id) { return allLessons.findIndex(l => l.id === id); }
+
+function lessonById(id)   { return allLessons.find(l => l.id === id); }
+function courseById(id)   { return courses.find(c => c.id === id); }
+function lessonIndex(id)  { return allLessons.findIndex(l => l.id === id); }
+function lessonsForCourse(courseId) { return allLessons.filter(l => l.courseId === courseId); }
+
+// ── Route parsing ───────────────────────────────────────────────────
+function parseHash() {
+  const hash = (window.location.hash || '').replace(/^#/, '');
+  if (!hash) return { view: 'home' };
+  if (lessonById(hash))  return { view: 'lesson', id: hash };
+  if (courseById(hash))  return { view: 'course', id: hash };
+  return { view: 'home' };
+}
+
+function navigate(hash) {
+  const target = hash ? '#' + hash : '#';
+  if (window.location.hash !== target) {
+    window.location.hash = target;
+    return;
+  }
+  renderRoute();
+}
+
+window.addEventListener('hashchange', renderRoute);
+
+function renderRoute() {
+  const r = parseHash();
+  currentHash = r.view === 'home' ? null : r.id;
+
+  const el = document.getElementById('lesson');
+  if      (r.view === 'home')   renderHome(el);
+  else if (r.view === 'course') renderCourseHome(el, courseById(r.id));
+  else if (r.view === 'lesson') renderLesson(el, lessonById(r.id));
+
+  renderNav();
+  renderAuthUI();
+  document.getElementById('main').scrollTo(0, 0);
+}
 
 // ── Sidebar ─────────────────────────────────────────────────────────
-function renderNav(activeId) {
+function renderNav() {
   const nav = document.getElementById('moduleList');
   nav.innerHTML = '';
+  const r = parseHash();
+  const activeLesson = r.view === 'lesson' ? r.id : null;
+  const activeCourse = r.view === 'course' ? r.id
+                     : r.view === 'lesson' ? lessonById(r.id)?.courseId
+                     : null;
 
   const home = document.createElement('a');
-  home.className = 'lesson-link' + (!activeId ? ' active' : '');
+  home.className = 'lesson-link' + (r.view === 'home' ? ' active' : '');
   home.innerHTML = `<span class="check">⊞</span> Home`;
   home.onclick = () => navigate(null);
   nav.appendChild(home);
 
-  curriculum.forEach(mod => {
-    const header = document.createElement('div');
-    header.className = 'mod-header';
-    header.innerHTML = `<span class="mod-icon">${mod.icon}</span>${mod.title}<span class="mod-toggle">▾</span>`;
-    nav.appendChild(header);
+  courses.forEach(course => {
+    const isActiveCourse = activeCourse === course.id;
 
-    const group = document.createElement('div');
-    group.className = 'mod-lessons';
+    const courseHeader = document.createElement('div');
+    courseHeader.className = 'course-header' + (isActiveCourse ? '' : ' collapsed');
+    courseHeader.innerHTML = `
+      <span class="course-icon" style="color:${course.color}">${course.icon}</span>
+      <span class="course-name">${course.title}</span>
+      <span class="course-toggle">▾</span>`;
+    nav.appendChild(courseHeader);
 
-    mod.lessons.forEach(l => {
-      const link = document.createElement('div');
-      link.className = 'lesson-link' + (l.id === activeId ? ' active' : '') + (completed.has(l.id) ? ' done' : '');
-      link.innerHTML = `<span class="check">${completed.has(l.id) ? '✓' : '○'}</span> ${l.title}`;
-      link.onclick = () => navigate(l.id);
-      group.appendChild(link);
+    const courseGroup = document.createElement('div');
+    courseGroup.className = 'course-group' + (isActiveCourse ? '' : ' collapsed');
+
+    const courseLink = document.createElement('div');
+    courseLink.className = 'lesson-link course-home-link' + (r.view === 'course' && r.id === course.id ? ' active' : '');
+    courseLink.innerHTML = `<span class="check">›</span> Course home`;
+    courseLink.onclick = () => navigate(course.id);
+    courseGroup.appendChild(courseLink);
+
+    course.modules.forEach(mod => {
+      const modHeader = document.createElement('div');
+      modHeader.className = 'mod-header';
+      modHeader.innerHTML = `<span class="mod-icon">${mod.icon || '📂'}</span>${mod.title}<span class="mod-toggle">▾</span>`;
+      courseGroup.appendChild(modHeader);
+
+      const modGroup = document.createElement('div');
+      modGroup.className = 'mod-lessons';
+
+      mod.lessons.forEach(l => {
+        const link = document.createElement('div');
+        link.className = 'lesson-link'
+          + (l.id === activeLesson ? ' active' : '')
+          + (completed.has(l.id) ? ' done' : '');
+        link.innerHTML = `<span class="check">${completed.has(l.id) ? '✓' : '○'}</span> ${l.title}`;
+        link.onclick = () => navigate(l.id);
+        modGroup.appendChild(link);
+      });
+
+      modHeader.onclick = () => { modHeader.classList.toggle('collapsed'); modGroup.classList.toggle('collapsed'); };
+      courseGroup.appendChild(modGroup);
     });
 
-    nav.appendChild(group);
-    header.onclick = () => { header.classList.toggle('collapsed'); group.classList.toggle('collapsed'); };
+    courseHeader.onclick = () => { courseHeader.classList.toggle('collapsed'); courseGroup.classList.toggle('collapsed'); };
+    nav.appendChild(courseGroup);
   });
 
   updateProgress();
@@ -91,35 +165,7 @@ function updateProgress() {
   document.getElementById('progressLabel').textContent = `${pct}% complete (${done}/${total})`;
 }
 
-// ── Hash-based routing ──────────────────────────────────────────────
-function navigate(id) {
-  currentLessonId = id;
-  const targetHash = id ? '#' + id : '#';
-  if (window.location.hash !== targetHash) {
-    window.location.hash = targetHash;
-    return;
-  }
-  renderRoute(id);
-}
-
-function renderRoute(id) {
-  currentLessonId = id;
-  renderNav(id);
-  renderAuthUI();
-  const el = document.getElementById('lesson');
-  if (!id) { renderHome(el); document.getElementById('main').scrollTo(0, 0); return; }
-  const lesson = allLessons.find(l => l.id === id);
-  if (!lesson) { renderHome(el); return; }
-  renderLesson(el, lesson);
-  document.getElementById('main').scrollTo(0, 0);
-}
-
-window.addEventListener('hashchange', () => {
-  const id = window.location.hash.slice(1) || null;
-  renderRoute(id);
-});
-
-// ── Home screen ─────────────────────────────────────────────────────
+// ── Home: course selector ───────────────────────────────────────────
 function renderHome(el) {
   const total = allLessons.length;
   const done = allLessons.filter(l => completed.has(l.id)).length;
@@ -127,46 +173,103 @@ function renderHome(el) {
   let nextId = null;
   for (const l of allLessons) { if (!completed.has(l.id)) { nextId = l.id; break; } }
 
-  const ctaLabel = done === 0 ? '▶ Start Learning' : '▶ Continue where you left off';
-  const ctaHtml = nextId
-    ? `<button class="cta-btn" onclick="navigate('${nextId}')">${ctaLabel}</button>`
-    : `<div class="course-complete">🎉 Course complete! Nice work.</div>`;
+  const ctaHtml = (total > 0)
+    ? (nextId
+        ? `<button class="cta-btn" onclick="navigate('${nextId}')">▶ ${done === 0 ? 'Start Learning' : 'Continue where you left off'}</button>`
+        : `<div class="course-complete">🎉 All courses complete</div>`)
+    : `<div class="empty-state">No lessons yet — add some via the weekly lesson workflow.</div>`;
 
   el.innerHTML = `
     <div class="home-hero">
-      <h1>${COURSE.title}</h1>
-      <p>${COURSE.subtitle}</p>
+      <h1>${escHtml(APP.title)}</h1>
+      <p>${escHtml(APP.subtitle)}</p>
       <div class="home-stats">
+        <div class="stat"><div class="stat-n">${courses.length}</div><div class="stat-label">Courses</div></div>
         <div class="stat"><div class="stat-n">${total}</div><div class="stat-label">Lessons</div></div>
-        <div class="stat"><div class="stat-n">${curriculum.length}</div><div class="stat-label">Modules</div></div>
         <div class="stat"><div class="stat-n">${done}</div><div class="stat-label">Completed</div></div>
       </div>
       ${ctaHtml}
     </div>
     <div class="modules-grid">
-      ${curriculum.map(m => {
-        const mdone = m.lessons.filter(l => completed.has(l.id)).length;
-        return `<div class="module-card ${m.id}" onclick="navigate('${m.lessons[0]?.id}')">
-          <div class="card-icon">${m.icon}</div>
-          <h3>${m.title}</h3>
-          <p>${m.description || ''}</p>
-          <div class="card-count">${mdone}/${m.lessons.length} lessons complete</div>
+      ${courses.map(c => {
+        const cTotal = lessonsForCourse(c.id).length;
+        const cDone = lessonsForCourse(c.id).filter(l => completed.has(l.id)).length;
+        return `<div class="module-card" onclick="navigate('${c.id}')" style="border-top-color:${c.color}">
+          <div class="card-icon">${c.icon}</div>
+          <div class="card-code" style="color:${c.color}">${escHtml(c.code || '')}</div>
+          <h3>${escHtml(c.title)}</h3>
+          <p>${escHtml(c.subtitle || '')}</p>
+          <div class="card-count">${cDone}/${cTotal} lessons complete</div>
         </div>`;
       }).join('')}
     </div>`;
 }
 
-// ── Lesson screen ───────────────────────────────────────────────────
+// ── Course home: list of modules + lessons in that course ──────────
+function renderCourseHome(el, course) {
+  if (!course) { renderHome(el); return; }
+
+  const courseLessons = lessonsForCourse(course.id);
+  const total = courseLessons.length;
+  const done  = courseLessons.filter(l => completed.has(l.id)).length;
+
+  let nextId = null;
+  for (const l of courseLessons) { if (!completed.has(l.id)) { nextId = l.id; break; } }
+
+  const ctaHtml = (total > 0)
+    ? (nextId
+        ? `<button class="cta-btn" onclick="navigate('${nextId}')" style="background:${course.color}">▶ ${done === 0 ? 'Start Course' : 'Continue'}</button>`
+        : `<div class="course-complete">🎉 Course complete</div>`)
+    : `<div class="empty-state">No lessons yet for this course.</div>`;
+
+  el.innerHTML = `
+    <div class="lesson-breadcrumb"><a onclick="navigate(null)">Home</a> › <span>${escHtml(course.title)}</span></div>
+    <div class="home-hero" style="padding-top:24px">
+      <div style="font-size:48px;margin-bottom:8px">${course.icon}</div>
+      <div style="color:${course.color};font-weight:700;font-size:14px;letter-spacing:1px;margin-bottom:6px">${escHtml(course.code || '')}</div>
+      <h1>${escHtml(course.title)}</h1>
+      <p>${escHtml(course.subtitle || '')}</p>
+      <div class="home-stats">
+        <div class="stat"><div class="stat-n">${course.modules.length}</div><div class="stat-label">Modules</div></div>
+        <div class="stat"><div class="stat-n">${total}</div><div class="stat-label">Lessons</div></div>
+        <div class="stat"><div class="stat-n">${done}</div><div class="stat-label">Completed</div></div>
+      </div>
+      ${ctaHtml}
+    </div>
+    <div class="modules-grid">
+      ${course.modules.map(m => {
+        const mDone = m.lessons.filter(l => completed.has(l.id)).length;
+        const firstLesson = m.lessons[0];
+        const onclick = firstLesson ? `onclick="navigate('${firstLesson.id}')"` : '';
+        return `<div class="module-card" ${onclick} style="border-top-color:${course.color}">
+          <div class="card-icon">${m.icon || '📂'}</div>
+          <h3>${escHtml(m.title)}</h3>
+          <p>${escHtml(m.description || '')}</p>
+          <div class="card-count">${mDone}/${m.lessons.length} lessons</div>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+// ── Lesson ──────────────────────────────────────────────────────────
 function renderLesson(el, lesson) {
-  const idx = lessonIndex(lesson.id);
-  const prev = idx > 0 ? allLessons[idx - 1] : null;
-  const next = idx < allLessons.length - 1 ? allLessons[idx + 1] : null;
+  if (!lesson) { renderHome(el); return; }
+
+  // Find prev/next within the lesson's course
+  const courseLessons = lessonsForCourse(lesson.courseId);
+  const idx = courseLessons.findIndex(l => l.id === lesson.id);
+  const prev = idx > 0 ? courseLessons[idx - 1] : null;
+  const next = idx < courseLessons.length - 1 ? courseLessons[idx + 1] : null;
   const isDone = completed.has(lesson.id);
 
   el.innerHTML = `
     <div class="lesson-header">
-      <div class="lesson-breadcrumb">${lesson.moduleTitle} › <span>${lesson.title}</span></div>
-      <h1>${lesson.title}</h1>
+      <div class="lesson-breadcrumb">
+        <a onclick="navigate(null)">Home</a> ›
+        <a onclick="navigate('${lesson.courseId}')">${escHtml(lesson.courseTitle)}</a> ›
+        <span>${escHtml(lesson.title)}</span>
+      </div>
+      <h1>${escHtml(lesson.title)}</h1>
     </div>
     <div class="lesson-body">${lesson.content}</div>
     <div class="lesson-nav">
@@ -176,8 +279,8 @@ function renderLesson(el, lesson) {
       <button class="complete-btn${isDone ? ' done' : ''}" id="completeBtn" onclick="toggleComplete('${lesson.id}')">
         ${isDone ? '✓ Completed' : 'Mark Complete'}
       </button>
-      <button class="nav-btn primary" onclick="${next ? `navigate('${next.id}')` : "navigate(null)"}">
-        ${next ? escHtml(next.title) + ' →' : 'Finish Course →'}
+      <button class="nav-btn primary" onclick="${next ? `navigate('${next.id}')` : `navigate('${lesson.courseId}')`}">
+        ${next ? escHtml(next.title) + ' →' : 'Course home →'}
       </button>
     </div>`;
 
@@ -188,23 +291,19 @@ function renderLesson(el, lesson) {
 function toggleComplete(id) {
   if (completed.has(id)) { completed.delete(id); } else { completed.add(id); }
   save();
-  navigate(id);
+  renderRoute();
 }
 
-// ── Copy buttons on code blocks ─────────────────────────────────────
+// ── Copy buttons ────────────────────────────────────────────────────
 function attachCopyButtons() {
   document.querySelectorAll('.copy-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const code = btn.dataset.code || '';
-      try {
-        await navigator.clipboard.writeText(code);
-      } catch (e) {
+      try { await navigator.clipboard.writeText(code); }
+      catch (e) {
         const ta = document.createElement('textarea');
-        ta.value = code;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
+        ta.value = code; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
         try { document.execCommand('copy'); } catch (_) {}
         document.body.removeChild(ta);
       }
@@ -217,7 +316,7 @@ function attachCopyButtons() {
 }
 
 // ── Utilities ───────────────────────────────────────────────────────
-function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escHtml(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 function showToast(msg, kind = '') {
   const t = document.getElementById('toast');
@@ -228,7 +327,7 @@ function showToast(msg, kind = '') {
   showToast._timer = setTimeout(() => { t.className = 'toast'; }, 2400);
 }
 
-// ── Firebase Auth + Cloud Sync ──────────────────────────────────────
+// ── Firebase Auth + Cloud Sync (unchanged from single-course) ───────
 function renderAuthUI() {
   const box = document.getElementById('authBox');
   if (!box) return;
@@ -279,36 +378,23 @@ function bootAuth() {
     auth = firebase.auth();
     db = firebase.firestore();
 
-    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(e => {
-      console.warn('Auth persistence failed:', e.message);
-    });
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(e => console.warn(e.message));
 
     auth.getRedirectResult()
-      .then(result => {
-        if (result && result.user) {
-          showToast(`Welcome, ${result.user.displayName?.split(' ')[0] || 'friend'}`, 'success');
-        }
-      })
-      .catch(err => {
-        console.warn('Sign-in redirect error:', err);
-        if (err && err.message) showToast('Sign-in failed: ' + err.message, 'error');
-      });
+      .then(result => { if (result?.user) showToast(`Welcome, ${result.user.displayName?.split(' ')[0] || 'friend'}`, 'success'); })
+      .catch(err => { if (err?.message) showToast('Sign-in failed: ' + err.message, 'error'); });
 
     auth.onAuthStateChanged(user => {
       currentUser = user;
       renderAuthUI();
       if (user) mergeFromCloud(user);
     });
-  } catch (e) {
-    console.warn('Firebase init failed (offline-only mode):', e);
-    renderAuthUI();
-  }
+  } catch (e) { console.warn('Firebase init failed (offline-only):', e); renderAuthUI(); }
 }
 
 async function mergeFromCloud(user) {
   if (!db) return;
-  cloudSyncing = true;
-  renderAuthUI();
+  cloudSyncing = true; renderAuthUI();
   try {
     const docRef = db.collection('users').doc(user.uid);
     const doc = await docRef.get();
@@ -326,18 +412,14 @@ async function mergeFromCloud(user) {
       displayName: user.displayName || null
     }, { merge: true });
 
-    cloudSyncing = false;
-    renderAuthUI();
-    renderNav(currentLessonId);
-    updateProgress();
-
+    cloudSyncing = false; renderAuthUI();
+    renderRoute();
     if (grew) showToast('Progress synced from cloud', 'success');
   } catch (e) {
     console.warn('Cloud merge failed:', e.message);
-    cloudSyncing = false;
-    renderAuthUI();
+    cloudSyncing = false; renderAuthUI();
     if (e.code === 'failed-precondition' || e.code === 'unavailable') {
-      showToast('Firestore not enabled — see SETUP.md', 'error');
+      showToast('Firestore not enabled — see SETUP', 'error');
     }
   }
 }
@@ -346,10 +428,7 @@ function signIn() {
   if (!auth) return;
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  auth.signInWithRedirect(provider).catch(err => {
-    console.warn('signInWithRedirect failed:', err);
-    showToast('Sign-in failed', 'error');
-  });
+  auth.signInWithRedirect(provider).catch(err => { console.warn(err); showToast('Sign-in failed', 'error'); });
 }
 
 function signOut() {
@@ -358,6 +437,5 @@ function signOut() {
 }
 
 // ── Boot ────────────────────────────────────────────────────────────
-const initialId = window.location.hash.slice(1) || null;
-renderRoute(initialId);
+renderRoute();
 bootAuth();

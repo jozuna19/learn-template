@@ -19,19 +19,20 @@ Convert the attached PowerPoint lecture into lesson objects for my
 self-paced learning site (https://github.com/jozuna19/learn-template).
 
 CONTEXT
-- Course: [COURSE NAME — e.g. "SWE 3313 Software Engineering"]
-- Module: [MODULE NUMBER AND TITLE — e.g. "m3 — Requirements Engineering"]
-- I'm a Software Engineering student at Kennesaw State.
+- Site: jozuna19/learn-ksu (multi-course)
+- Course ID: [e.g. "cs3305" — must match an existing entry in `courses[]`]
+- Course title: [e.g. "Data Structures"]
+- Module ID: [e.g. "w1" — the week or topic this lecture belongs to]
 - Lecture topic: [ONE-LINE TOPIC OF THIS DECK]
-- Last lesson ID in the module: [e.g. "m3-l4", or "none yet" if starting]
+- Last lesson ID in this module: [e.g. "cs3305-w1-l3", or "none yet"]
 
 OUTPUT FORMAT (strict)
 Return ONLY a JavaScript snippet — one or more lesson objects,
-comma-separated, ready to paste into the `lessons` array of the
-matching module in curriculum.js. Each object:
+comma-separated, ready to paste into the matching module's `lessons:`
+array in curriculum.js. Each object:
 
   {
-    id: 'mN-lM',                  // continue numbering from "Last lesson ID"
+    id: '{courseId}-{moduleId}-l{N}',   // globally unique
     title: 'Short Lesson Title',
     content: `
       <h2>Section heading</h2>
@@ -71,8 +72,10 @@ LESSON SIZING
 NO em dashes anywhere. Use periods, colons, parentheses instead.
 
 ID NUMBERING
-- Start from the next lesson ID after "Last lesson ID".
-- Example: if last was "m3-l4", next is "m3-l5", then "m3-l6", etc.
+- Globally unique format: {courseId}-{moduleId}-l{N}
+- Continue from the next lesson number after "Last lesson ID".
+- Example: if last was "cs3305-w1-l3", next is "cs3305-w1-l4", then "cs3305-w1-l5".
+- If "Last lesson ID" is "none yet", start at "{courseId}-{moduleId}-l1".
 
 INPUT
 [Drop the PowerPoint PDF / text / screenshots below this line]

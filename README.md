@@ -1,12 +1,16 @@
 # learn-template
 
-A reusable starter for self-paced learning sites — the same engine
-behind [learn-python](https://github.com/jozuna19/learn-python) and
-[learn-lamp](https://github.com/jozuna19/learn-lamp).
+A reusable starter for **multi-course study sites**. One site, many
+courses, one Firebase project, one URL. Same engine that powers
+[learn-python](https://github.com/jozuna19/learn-python) and
+[learn-lamp](https://github.com/jozuna19/learn-lamp), but now with a
+course selector on the home page and lessons scoped per class.
 
 Static HTML/CSS/JS (no build step). Drops PowerPoint lectures in,
 turns them into structured lessons, syncs progress across devices via
 Google sign-in (optional).
+
+For a full automated setup (recommended), see [`CODEX_PROMPT.md`](./CODEX_PROMPT.md).
 
 ---
 
